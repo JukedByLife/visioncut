@@ -58,7 +58,6 @@ visioncut/
 ├── ocr.py
 ├── screenutils.py
 ├── logger.py
-├── matcher.py
 tests/
 └── test_ocr.py
 ```
