@@ -1,7 +1,7 @@
 """
 visioncut
 
-Modular toolkit for OCR, screen region utilities, and image template matching.
+Modular toolkit for OCR and screen region utilities.
 """
 
 from .boxcutter import Box, BoxCutter, box_to_tuple
