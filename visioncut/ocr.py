@@ -1,0 +1,535 @@
+import logging
+import os
+import re
+import sys
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import cv2
+import numpy as np
+import pytesseract
+
+from .logger import get_logger
+from .screenutils import Capture
+
+logger = get_logger(__name__)
+
+# Tesseract setup
+try:
+    if getattr(sys, 'frozen', False):
+        tesseract_path = os.path.join(sys._MEIPASS, '_internal/Tesseract-OCR', 'tesseract.exe')
+    else:
+        tesseract_path = r'C:/Program Files/Tesseract-OCR/tesseract.exe'
+    pytesseract.pytesseract.tesseract_cmd = tesseract_path
+    logger.info(f"Using Tesseract binary: {tesseract_path}")
+except Exception as e:
+    logger.error(f"Failed to configure Tesseract: {e}")
+
+class OCR:
+    HSV_PROFILES: Dict[str, Dict[str, List[int]]] = {
+        'Simple': {'lower': [0, 0, 0], 'upper': [180, 255, 86]},
+        'Normal': {'lower': [90, 21, 0], 'upper': [180, 255, 40]},
+        'Basic':  {'lower': [0, 36, 142], 'upper': [101, 255, 255]},
+        'white':  {'lower': [0, 0, 200], 'upper': [180, 30, 255]},
+        'aqua':   {'lower': [80, 100, 150], 'upper': [120, 255, 255]},
+        'brown':  {'lower': [10, 50, 100], 'upper': [30, 150, 200]},
+        'tan':    {'lower': [10, 20, 180], 'upper': [30, 70, 255]},
+        'special': {'lower': [0, 0, 242], 'upper': [150, 25, 255]},
+    }
+
+    #UTILITY METHODS
+    @staticmethod
+    def capture_resized_image(
+        region: Tuple[int, int, int, int],
+        fx: float = 2.0,
+        fy: float = 2.0
+    ) -> np.ndarray:
+        os.makedirs("Images", exist_ok=True)
+        path = "Images/ocr_region.png"
+        Capture.region_to_file(region, path)
+        img = cv2.imread(path)
+        img = cv2.resize(img, (0, 0), fx=fx, fy=fy)
+        return img
+
+    @staticmethod
+    def mask_and_ocr(
+        img: np.ndarray,
+        hsv_lower: np.ndarray,
+        hsv_upper: np.ndarray,
+        config: Optional[str] = None,
+        psm: int = 8,
+        tune: bool = False,
+        return_data: bool = False
+    ) -> Union[str, Tuple[str, Dict[str, List[str]], str]]:
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, hsv_lower, hsv_upper)
+
+        if tune:
+            kernel = np.ones((2, 2), np.uint8)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+        if config is None:
+            config = f"--oem 3 --psm {psm} -c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.,!?;:'\"()[]{{}}<>@#$%^&*-_=+~/\\\\"
+
+        text = pytesseract.image_to_string(mask, config=config)
+
+        if return_data:
+            data = pytesseract.image_to_data(mask, output_type=pytesseract.Output.DICT)
+            raw = pytesseract.image_to_data(mask)
+            return text, data, raw
+
+        return text
+
+    @staticmethod
+    def recalc_region(
+        region: Tuple[int, int, int, int],
+        index: int,
+        data: Dict[str, List[str]],
+        scale: float = 2.0
+    ) -> Tuple[int, int, int, int]:
+        left, top, width, height = region
+        try:
+            x = data['left'][index] / scale + left
+            y = data['top'][index] / scale + top
+            w = data['width'][index] / scale
+            h = data['height'][index] / scale
+            return tuple(map(int, (x, y, w, h)))
+        except (KeyError, IndexError, TypeError) as e:
+            logger.error(f"Failed to recalculate region: {e}")
+            return (0, 0, 0, 0)
+
+    @staticmethod
+    def remove_blanks_from_data(data: Dict[str, List[Any]]) -> Dict[str, List[str]]:
+        cleaned_indexes = [i for i, text in enumerate(data['text']) if not str(text).strip()]
+        for key in data:
+            for i in reversed(cleaned_indexes):
+                data[key].pop(i)
+        return data
+
+    @staticmethod
+    def clean_text_entries(data: Dict[str, List[Any]]) -> Dict[str, List[str]]:
+        pattern = re.compile(r'[^0-9A-Za-z\.\,\!\?\;\:\'\"\(\)\[\]\{\}\<\>\@\#\$\%\^\&\*\-\_\=\+\~\/\\\\]+')
+        data['text'] = [pattern.sub('', str(t)) for t in data['text']]
+        return data
+
+    @staticmethod
+    def get_text_region_map(data: Dict[str, List[str]]) -> List[Dict[str, Union[str, Tuple[int, int, int, int]]]]:
+        """
+        Converts OCR data dict into a list of text-to-bounding-box mappings.
+        Filters out blank entries.
+        """
+        regions = []
+        for i, text in enumerate(data['text']):
+            if not text.strip():
+                continue
+            box = (
+                int(data['left'][i]),
+                int(data['top'][i]),
+                int(data['width'][i]),
+                int(data['height'][i]),
+            )
+            regions.append({'text': text, 'box': box})
+        return regions
+
+
+    #SEARCH METHODS
+    @classmethod
+    def find_text(
+        cls,
+        region: Tuple[int, int, int, int],
+        text: str,
+        return_first: bool = True,
+        show: bool = False,
+        remove_blanks: bool = True,
+        **ocr_kwargs
+    ) -> Optional[Union[Tuple[int, int, int, int], List[Tuple[int, int, int, int]]]]:
+        """
+        Search for a specific text in a region using all HSV profiles.
+        Returns either the first match or a list of all matches.
+        """
+        img = cls.capture_resized_image(region, ocr_kwargs.get('fx', 2.0), ocr_kwargs.get('fy', 2.0))
+        matches: List[Tuple[int, int, int, int]] = []
+
+        for profile_name, hsv in cls.HSV_PROFILES.items():
+            logger.debug(f"Trying HSV profile: {profile_name}")
+            hsv_lower = np.array(hsv['lower'], np.uint8)
+            hsv_upper = np.array(hsv['upper'], np.uint8)
+
+            _, data, _ = cls.mask_and_ocr(
+                img,
+                hsv_lower=hsv_lower,
+                hsv_upper=hsv_upper,
+                return_data=True,
+                **ocr_kwargs
+            )
+
+            if remove_blanks:
+                data = cls.remove_blanks_from_data(data)
+
+            data = cls.clean_text_entries(data)
+            texts = [t.lower() for t in data["text"]]
+
+            if text.lower() in texts:
+                idx = texts.index(text.lower())
+                found = cls.recalc_region(region, idx, data)
+                matches.append(found)
+                if return_first:
+                    logger.info(f"Found '{text}' using profile '{profile_name}' at {found}")
+                    return found
+
+        if matches:
+            logger.info(f"Found {len(matches)} match(es) for '{text}'")
+            return matches
+        logger.warning(f"No matches found for '{text}' using any profile")
+        return None
+
+    @classmethod
+    def find_all_text_matches(
+        cls,
+        region: Tuple[int, int, int, int],
+        text: str,
+        remove_blanks: bool = True,
+        **ocr_kwargs
+    ) -> List[Tuple[int, int, int, int]]:
+        img = cls.capture_resized_image(region, ocr_kwargs.get('fx', 2.0), ocr_kwargs.get('fy', 2.0))
+        best, best_profile, max_count = [], None, 0
+
+        for name, hsv in cls.HSV_PROFILES.items():
+            logger.debug(f"Profile: {name}")
+            hsv_lower = np.array(hsv['lower'], np.uint8)
+            hsv_upper = np.array(hsv['upper'], np.uint8)
+            raw_text, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+            if remove_blanks:
+                data = cls.remove_blanks_from_data(data)
+            data = cls.clean_text_entries(data)
+            matches = [cls.recalc_region(region, i, data) for i, t in enumerate(data['text']) if t.lower() in text.lower()]
+            if len(matches) > max_count:
+                best, best_profile, max_count = matches, name, len(matches)
+
+        if best:
+            logger.info(f"Found {max_count} '{text}' using {best_profile}")
+        else:
+            logger.warning(f"No '{text}' found in any profile")
+
+        return best
+
+    @classmethod
+    def read_most_meaningful_text(
+        cls,
+        region: Tuple[int, int, int, int],
+        remove_blanks: bool = True,
+        **ocr_kwargs
+    ) -> Dict[str, List[str]]:
+        """
+        Selects the HSV profile that produces the most meaningful text,
+        judged by count × average word length.
+        """
+        img = cls.capture_resized_image(region, ocr_kwargs.get('fx', 2.0), ocr_kwargs.get('fy', 2.0))
+        best_data: Dict[str, List[str]] = {}
+        best_profile: Optional[str] = None
+        best_score: float = 0.0
+
+        for name, hsv in cls.HSV_PROFILES.items():
+            logger.debug(f"Profile: {name}")
+            hsv_lower = np.array(hsv['lower'], np.uint8)
+            hsv_upper = np.array(hsv['upper'], np.uint8)
+
+            _, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+
+            if remove_blanks:
+                data = cls.remove_blanks_from_data(data)
+            data = cls.clean_text_entries(data)
+
+            words = [t for t in data["text"] if t.strip()]
+            if not words:
+                continue
+
+            avg_len = sum(len(w) for w in words) / len(words)
+            score = len(words) * avg_len
+
+            logger.debug(f"Score for profile '{name}': {score:.2f} ({len(words)} words, avg {avg_len:.1f} chars)")
+
+            if score > best_score:
+                best_data = data
+                best_profile = name
+                best_score = score
+
+        if best_data:
+            logger.info(f"Profile '{best_profile}' gave best score ({best_score:.2f})")
+        else:
+            logger.warning("No meaningful text found in any profile")
+
+        return best_data
+
+    @classmethod
+    def read_meaningful_text_fast(
+        cls,
+        region: Tuple[int, int, int, int],
+        remove_blanks: bool = True,
+        min_score: float = 10.0,
+        min_mask_ratio: float = 0.01,
+        **ocr_kwargs
+    ) -> Dict[str, List[str]]:
+        """
+        Improved version of 'read_most_meaningful_text':
+        - Skips profiles with near-empty masks
+        - Skips low-score profiles
+        """
+        img = cls.capture_resized_image(region, ocr_kwargs.get('fx', 2.0), ocr_kwargs.get('fy', 2.0))
+        best_data: Dict[str, List[str]] = {}
+        best_profile: Optional[str] = None
+        best_score: float = 0.0
+
+        for name, hsv in cls.HSV_PROFILES.items():
+            logger.debug(f"Profile: {name}")
+            hsv_lower = np.array(hsv['lower'], np.uint8)
+            hsv_upper = np.array(hsv['upper'], np.uint8)
+
+            hsv_img = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+            mask = cv2.inRange(hsv_img, hsv_lower, hsv_upper)
+
+            nonzero_ratio = cv2.countNonZero(mask) / mask.size
+            if nonzero_ratio < min_mask_ratio:
+                logger.debug(f"Skipped '{name}' — low signal ({nonzero_ratio:.4f})")
+                continue
+
+            if ocr_kwargs.get("tune", False):
+                kernel = np.ones((2, 2), np.uint8)
+                mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+            config = ocr_kwargs.get("config", f"--oem 3 --psm 8 -c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.,!?;:'\"()[]{{}}<>@#$%^&*-_=+~/\\\\")
+            text = pytesseract.image_to_string(mask, config=config)
+            data = pytesseract.image_to_data(mask, output_type=pytesseract.Output.DICT)
+
+            if remove_blanks:
+                data = cls.remove_blanks_from_data(data)
+            data = cls.clean_text_entries(data)
+
+            words = [t for t in data["text"] if t.strip()]
+            if not words:
+                continue
+
+            avg_len = sum(len(w) for w in words) / len(words)
+            score = len(words) * avg_len
+
+            logger.debug(f"Score for '{name}': {score:.2f} ({len(words)} words @ {avg_len:.1f} chars avg)")
+
+            if score < min_score:
+                logger.debug(f"Rejected '{name}' — score too low ({score:.2f})")
+                continue
+
+            if score > best_score:
+                best_data = data
+                best_profile = name
+                best_score = score
+
+        if best_data:
+            logger.info(f"Profile '{best_profile}' selected — score: {best_score:.2f}")
+        else:
+            logger.warning("No meaningful text found above quality thresholds")
+
+        return best_data
+    
+    @classmethod
+    def find_associated_value(
+        cls,
+        region: Tuple[int, int, int, int],
+        anchor_text: str,
+        direction: str = "right",
+        max_distance: int = 200,
+        remove_blanks: bool = True,
+        target_text: Optional[str] = None,
+        **ocr_kwargs
+    ) -> Optional[Dict[str, Union[str, Tuple[int, int, int, int]]]]:
+        data = cls.read_meaningful_text_fast(region, remove_blanks=remove_blanks, **ocr_kwargs)
+        texts = [t.lower() for t in data["text"]]
+
+        if anchor_text.lower() not in texts:
+            logger.warning(f"Anchor text '{anchor_text}' not found in region")
+            return None
+
+        anchor_index = texts.index(anchor_text.lower())
+        ax, ay, aw, ah = data["left"][anchor_index], data["top"][anchor_index], data["width"][anchor_index], data["height"][anchor_index]
+        anchor_center = (ax + aw // 2, ay + ah // 2)
+
+        best_value = None
+        best_box = None
+        best_score = float("inf")
+
+        for i, t in enumerate(data["text"]):
+            if i == anchor_index:
+                continue
+            bx, by, bw, bh = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
+            box_center = (bx + bw // 2, by + bh // 2)
+
+            dx = box_center[0] - anchor_center[0]
+            dy = box_center[1] - anchor_center[1]
+
+            if direction == "right" and dx <= 0:
+                continue
+            if direction == "left" and dx >= 0:
+                continue
+            if direction == "below" and dy <= 0:
+                continue
+            if direction == "above" and dy >= 0:
+                continue
+
+            dist = (dx**2 + dy**2)**0.5
+            if dist > max_distance:
+                continue
+
+            clean_text = str(t).strip()
+            match = (
+                target_text.lower() in clean_text.lower()
+                if target_text else (any(c.isdigit() for c in clean_text) and len(clean_text) >= 2)
+            )
+
+            if not match:
+                continue
+
+            if dist < best_score:
+                best_score = dist
+                best_value = clean_text
+                best_box = (bx, by, bw, bh)
+
+        if best_value and best_box:
+            logger.info(f"Found '{best_value}' @ {best_box} near anchor '{anchor_text}'")
+            return {"text": best_value, "box": best_box}
+
+        logger.warning(f"No matching value found near anchor '{anchor_text}'")
+        return None
+
+    @classmethod
+    def find_all_associated_values(
+        cls,
+        region: Tuple[int, int, int, int],
+        anchor_text: str,
+        direction: str = "right",
+        max_distance: int = 200,
+        remove_blanks: bool = True,
+        target_text: Optional[str] = None,
+        **ocr_kwargs
+    ) -> List[Dict[str, Union[str, Tuple[int, int, int, int]]]]:
+        """
+        For all matches of `anchor_text`, finds the closest associated text nearby
+        in the specified direction. If `target_text` is set, filters only matching entries.
+        Returns a list of dicts: {'text': ..., 'box': (...)}.
+        """
+        data = cls.read_meaningful_text_fast(region, remove_blanks=remove_blanks, **ocr_kwargs)
+        texts = [t.lower() for t in data["text"]]
+        results: List[Dict[str, Union[str, Tuple[int, int, int, int]]]] = []
+
+        anchor_indexes = [i for i, t in enumerate(texts) if anchor_text.lower() in t]
+        if not anchor_indexes:
+            logger.warning(f"No anchor text '{anchor_text}' found in region")
+            return []
+
+        for anchor_index in anchor_indexes:
+            ax, ay, aw, ah = data["left"][anchor_index], data["top"][anchor_index], data["width"][anchor_index], data["height"][anchor_index]
+            anchor_center = (ax + aw // 2, ay + ah // 2)
+
+            best_value = None
+            best_box = None
+            best_score = float("inf")
+
+            for i, t in enumerate(data["text"]):
+                if i == anchor_index:
+                    continue
+                bx, by, bw, bh = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
+                box_center = (bx + bw // 2, by + bh // 2)
+
+                dx = box_center[0] - anchor_center[0]
+                dy = box_center[1] - anchor_center[1]
+
+                if direction == "right" and dx <= 0:
+                    continue
+                if direction == "left" and dx >= 0:
+                    continue
+                if direction == "below" and dy <= 0:
+                    continue
+                if direction == "above" and dy >= 0:
+                    continue
+
+                dist = (dx**2 + dy**2)**0.5
+                if dist > max_distance:
+                    continue
+
+                clean_text = str(t).strip()
+                match = (
+                    target_text.lower() in clean_text.lower()
+                    if target_text else (any(c.isdigit() for c in clean_text) and len(clean_text) >= 2)
+                )
+
+                if not match:
+                    continue
+
+                if dist < best_score:
+                    best_score = dist
+                    best_value = clean_text
+                    best_box = (bx, by, bw, bh)
+
+            if best_value and best_box:
+                logger.info(f"Found '{best_value}' @ {best_box} near anchor '{data['text'][anchor_index]}'")
+                results.append({"text": best_value, "box": best_box})
+
+        return results
+
+    @classmethod
+    def read_meaningful_text_from_path(
+        cls,
+        img_path: str,
+        remove_blanks: bool = True,
+        **ocr_kwargs,
+    ) -> Dict[str, list]:
+        """
+        Run OCR on a static image file using the best HSV profile.
+
+        Args:
+            img_path: Path to the image.
+            remove_blanks: Whether to clean the text output.
+            ocr_kwargs: Additional options like fx/fy/config.
+
+        Returns:
+            OCR data dict with keys like 'text', 'left', 'top', etc.
+        """
+        if not os.path.exists(img_path):
+            logger.error(f"Image not found: {img_path}")
+            return {}
+
+        img = cv2.imread(img_path)
+        if img is None:
+            logger.error(f"Failed to load image: {img_path}")
+            return {}
+
+        best_data = {}
+        best_score = 0
+        best_profile = None
+
+        for name, hsv in cls.HSV_PROFILES.items():
+            logger.debug(f"Trying profile '{name}' for image path OCR")
+
+            hsv_lower = np.array(hsv["lower"], dtype=np.uint8)
+            hsv_upper = np.array(hsv["upper"], dtype=np.uint8)
+
+            text, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+
+            if remove_blanks:
+                data = cls.remove_blanks_from_data(data)
+                data = cls.clean_text_entries(data)
+
+            texts = [t for t in data.get("text", []) if t.strip()]
+            avg_len = sum(len(t) for t in texts) / len(texts) if texts else 0
+            score = len(texts) * avg_len
+
+            logger.debug(f"Score for '{name}': {score:.2f} ({len(texts)} words @ {avg_len:.1f} avg len)")
+
+            if score > best_score:
+                best_data = data
+                best_score = score
+                best_profile = name
+
+        if best_data:
+            logger.info(f"Profile '{best_profile}' selected — score: {best_score:.2f}")
+        else:
+            logger.warning("No usable OCR data extracted from image")
+
+        return best_data
