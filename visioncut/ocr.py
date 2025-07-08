@@ -263,7 +263,7 @@ class OCR:
         cls,
         region: Tuple[int, int, int, int],
         remove_blanks: bool = True,
-        min_score: float = 10.0,
+        min_score: float = 4.0,
         min_mask_ratio: float = 0.01,
         **ocr_kwargs
     ) -> Dict[str, List[str]]:
