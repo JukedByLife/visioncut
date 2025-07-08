@@ -12,7 +12,6 @@ from .screenutils import Capture
 __all__ = [
     "BoxCutter",
     "Box",
-    "box_to_tuple",
     "OCR",
     "get_logger",
     "Capture"
