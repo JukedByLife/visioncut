@@ -4,7 +4,7 @@ visioncut
 Modular toolkit for OCR and screen region utilities.
 """
 
-from .boxcutter import Box, BoxCutter, box_to_tuple
+from .boxcutter import Box, BoxCutter
 from .logger import get_logger as get_logger
 from .ocr import OCR
 from .screenutils import Capture
