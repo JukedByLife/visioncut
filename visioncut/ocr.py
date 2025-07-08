@@ -28,11 +28,9 @@ class OCR:
     HSV_PROFILES: Dict[str, Dict[str, List[int]]] = {
         'Simple': {'lower': [0, 0, 0], 'upper': [180, 255, 86]},
         'Normal': {'lower': [90, 21, 0], 'upper': [180, 255, 40]},
+        'Clean': {'lower': [0, 0, 0], 'upper': [0, 0, 255]},
         'Basic':  {'lower': [0, 36, 142], 'upper': [101, 255, 255]},
         'white':  {'lower': [0, 0, 200], 'upper': [180, 30, 255]},
-        'aqua':   {'lower': [80, 100, 150], 'upper': [120, 255, 255]},
-        'brown':  {'lower': [10, 50, 100], 'upper': [30, 150, 200]},
-        'tan':    {'lower': [10, 20, 180], 'upper': [30, 70, 255]},
         'special': {'lower': [0, 0, 242], 'upper': [150, 25, 255]},
     }
 
