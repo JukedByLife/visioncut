@@ -18,3 +18,35 @@ def test_detects_visioncut_text():
     search_text = 'sample'
 
     assert search_text in full_text.lower(), f"OCR output did not contain {search_text}: {full_text}"
+
+
+def test_profile_quality_score_weights_character_coverage_by_confidence():
+    high_quality_words = ["Champions", "Missions", "Quests"]
+    low_quality_words = ["SS", "RRS", "ETA", "Eafe"]
+
+    high_quality_score = OCR._profile_quality_score(
+        high_quality_words,
+        [90, 85, 95],
+    )
+    low_quality_score = OCR._profile_quality_score(
+        low_quality_words,
+        [25, 30, 20, 35],
+    )
+
+    assert high_quality_score > low_quality_score
+
+
+def test_profile_quality_score_preserves_legacy_behavior_without_confidence():
+    words = ["Champions", "Missions", "Quests"]
+
+    assert OCR._profile_quality_score(words, []) == sum(map(len, words))
+
+
+def test_profile_quality_score_falls_back_for_incomplete_confidence_data():
+    words = ["Champions", "Missions"]
+
+    assert OCR._profile_quality_score(words, [90]) == sum(map(len, words))
+
+
+def test_profile_quality_score_handles_empty_text():
+    assert OCR._profile_quality_score([], []) == 0.0
