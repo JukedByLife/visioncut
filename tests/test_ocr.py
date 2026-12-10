@@ -1,6 +1,9 @@
 import os
 import sys
 
+import cv2
+import numpy as np
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from visioncut import OCR, get_logger
@@ -8,16 +11,27 @@ from visioncut import OCR, get_logger
 logger = get_logger(__name__)
 
 
-def test_detects_visioncut_text():
-    img_path = os.path.join(os.path.dirname(__file__), "images", "test_visioncut.png")
-    assert os.path.exists(img_path), f"Test image not found at {img_path}"
+def test_detects_visioncut_text(tmp_path):
+    """Exercise the real OCR pipeline with a deterministic generated image."""
+    image = np.full((300, 1200, 3), 255, dtype=np.uint8)
+    cv2.putText(
+        image,
+        "SAMPLE",
+        (100, 205),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        4.0,
+        (0, 0, 0),
+        9,
+        cv2.LINE_AA,
+    )
+    img_path = tmp_path / "visioncut_ocr_sample.png"
+    assert cv2.imwrite(str(img_path), image)
 
-    data = OCR.read_meaningful_text_from_path(img_path)
+    data = OCR.read_meaningful_text_from_path(str(img_path))
     full_text = " ".join(data.get("text", []))
     logger.info(f"OCR output: {full_text}")
-    search_text = 'sample'
 
-    assert search_text in full_text.lower(), f"OCR output did not contain {search_text}: {full_text}"
+    assert "sample" in full_text.lower(), f"OCR output did not contain sample: {full_text}"
 
 
 def test_profile_quality_score_weights_character_coverage_by_confidence():
