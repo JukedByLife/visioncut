@@ -472,6 +472,30 @@ class OCR:
         return results
 
     @staticmethod
+    def _profile_scoring_inputs(
+        data: Dict[str, List[Any]]
+    ) -> Tuple[List[str], List[Any]]:
+        """Return cleaned words and their matching confidence values."""
+        text_entries = data.get("text", [])
+        confidence_entries = data.get("conf", [])
+
+        # If confidence data is not aligned with the OCR text rows, preserve
+        # the legacy fallback behavior in _profile_quality_score.
+        if len(confidence_entries) != len(text_entries):
+            words = [str(text) for text in text_entries if str(text).strip()]
+            return words, confidence_entries
+
+        aligned_entries = [
+            (str(text), confidence)
+            for text, confidence in zip(text_entries, confidence_entries)
+            if str(text).strip()
+        ]
+        return (
+            [text for text, _ in aligned_entries],
+            [confidence for _, confidence in aligned_entries],
+        )
+
+    @staticmethod
     def _profile_quality_score(words: List[str], confidences: List[Any]) -> float:
         """
         Score recognized text by character coverage weighted by Tesseract confidence.
@@ -546,8 +570,7 @@ class OCR:
                 data = cls.remove_blanks_from_data(data)
                 data = cls.clean_text_entries(data)
 
-            words = [str(text) for text in data.get("text", []) if str(text).strip()]
-            confidences = data.get("conf", [])
+            words, confidences = cls._profile_scoring_inputs(data)
             score = cls._profile_quality_score(words, confidences)
 
             confidence_summary = "confidence-weighted" if len(confidences) == len(words) else "legacy"
