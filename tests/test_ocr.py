@@ -34,6 +34,49 @@ def test_detects_visioncut_text(tmp_path):
     assert "sample" in full_text.lower(), f"OCR output did not contain sample: {full_text}"
 
 
+def test_read_meaningful_text_from_path_upscales_by_default(tmp_path, monkeypatch):
+    image = np.full((20, 30, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "small_image.png"
+    assert cv2.imwrite(str(img_path), image)
+
+    observed_shapes = []
+
+    def fake_mask_and_ocr(img, *args, **kwargs):
+        observed_shapes.append(img.shape[:2])
+        return "", {"text": ["sample"], "conf": [90]}, ""
+
+    monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
+
+    OCR.read_meaningful_text_from_path(str(img_path), remove_blanks=False)
+
+    assert observed_shapes
+    assert set(observed_shapes) == {(40, 60)}
+
+
+def test_read_meaningful_text_from_path_allows_scaling_override(tmp_path, monkeypatch):
+    image = np.full((20, 30, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "small_image.png"
+    assert cv2.imwrite(str(img_path), image)
+
+    observed_shapes = []
+
+    def fake_mask_and_ocr(img, *args, **kwargs):
+        observed_shapes.append(img.shape[:2])
+        return "", {"text": ["sample"], "conf": [90]}, ""
+
+    monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
+
+    OCR.read_meaningful_text_from_path(
+        str(img_path),
+        remove_blanks=False,
+        fx=1.0,
+        fy=1.0,
+    )
+
+    assert observed_shapes
+    assert set(observed_shapes) == {(20, 30)}
+
+
 def test_profile_quality_score_weights_character_coverage_by_confidence():
     high_quality_words = ["Champions", "Missions", "Quests"]
     low_quality_words = ["SS", "RRS", "ETA", "Eafe"]
@@ -64,6 +107,8 @@ def test_profile_quality_score_falls_back_for_incomplete_confidence_data():
 
 def test_profile_quality_score_handles_empty_text():
     assert OCR._profile_quality_score([], []) == 0.0
+
+
 def test_profile_scoring_inputs_keep_confidence_aligned_after_cleaning():
     data = {
         "text": ["Champions", "", "Missions"],
@@ -74,4 +119,3 @@ def test_profile_scoring_inputs_keep_confidence_aligned_after_cleaning():
 
     assert words == ["Champions", "Missions"]
     assert confidences == [90, 80]
-
