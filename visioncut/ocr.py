@@ -528,6 +528,8 @@ class OCR:
         cls,
         img_path: str,
         remove_blanks: bool = True,
+        fx: float = 2.0,
+        fy: float = 2.0,
         **ocr_kwargs,
     ) -> Dict[str, list]:
         """
@@ -540,7 +542,11 @@ class OCR:
         Args:
             img_path: Path to the image.
             remove_blanks: Whether to clean the text output.
-            ocr_kwargs: Additional options like fx/fy/config.
+            fx: Horizontal image scale factor (2.0 by default; use 1.0 for
+                images that are already scaled).
+            fy: Vertical image scale factor (2.0 by default; use 1.0 for
+                images that are already scaled).
+            ocr_kwargs: Additional OCR options such as config.
 
         Returns:
             OCR data dict with keys like 'text', 'left', 'top', etc.
@@ -553,6 +559,12 @@ class OCR:
         if img is None:
             logger.error(f"Failed to load image: {img_path}")
             return {}
+
+        if fx <= 0 or fy <= 0:
+            raise ValueError("Image scale factors fx and fy must be greater than zero.")
+
+        if fx != 1.0 or fy != 1.0:
+            img = cv2.resize(img, (0, 0), fx=fx, fy=fy)
 
         best_data = {}
         best_score = 0.0
