@@ -7,6 +7,18 @@ and the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
 ---
 
+## [0.2.0] - 2026-12-10
+
+### Changed
+- Improved static-image OCR profile selection by weighting recognized character coverage with Tesseract word confidence.
+- Retained the legacy character-count scoring fallback when confidence data is unavailable or incomplete.
+- Preserved the existing OCR method signature and return-data structure.
+
+### Tests
+- Added unit coverage for confidence-weighted scoring and legacy fallback behavior.
+
+---
+
 ## [0.1.0] - 2025-07-06
 
 ### Added
