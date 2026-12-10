@@ -471,20 +471,82 @@ class OCR:
 
         return results
 
+    @staticmethod
+    def _profile_scoring_inputs(
+        data: Dict[str, List[Any]]
+    ) -> Tuple[List[str], List[Any]]:
+        """Return cleaned words and their matching confidence values."""
+        text_entries = data.get("text", [])
+        confidence_entries = data.get("conf", [])
+
+        # If confidence data is not aligned with the OCR text rows, preserve
+        # the legacy fallback behavior in _profile_quality_score.
+        if len(confidence_entries) != len(text_entries):
+            words = [str(text) for text in text_entries if str(text).strip()]
+            return words, confidence_entries
+
+        aligned_entries = [
+            (str(text), confidence)
+            for text, confidence in zip(text_entries, confidence_entries)
+            if str(text).strip()
+        ]
+        return (
+            [text for text, _ in aligned_entries],
+            [confidence for _, confidence in aligned_entries],
+        )
+
+    @staticmethod
+    def _profile_quality_score(words: List[str], confidences: List[Any]) -> float:
+        """
+        Score recognized text by character coverage weighted by Tesseract confidence.
+
+        When confidence data is unavailable or incomplete, retain the legacy
+        character-count score so callers using compatible OCR data are unaffected.
+        """
+        if not words:
+            return 0.0
+
+        legacy_score = float(sum(len(word) for word in words))
+        if len(confidences) != len(words):
+            return legacy_score
+
+        try:
+            confidence_values = [float(value) for value in confidences]
+        except (TypeError, ValueError):
+            return legacy_score
+
+        if any(value < 0 or value > 100 for value in confidence_values):
+            return legacy_score
+
+        return sum(
+            len(word) * confidence / 100.0
+            for word, confidence in zip(words, confidence_values)
+        )
+
     @classmethod
     def read_meaningful_text_from_path(
         cls,
         img_path: str,
         remove_blanks: bool = True,
+        fx: float = 2.0,
+        fy: float = 2.0,
         **ocr_kwargs,
     ) -> Dict[str, list]:
         """
         Run OCR on a static image file using the best HSV profile.
 
+        Candidate profiles are scored by recognized character coverage weighted
+        by Tesseract's per-word confidence. If confidence data is unavailable,
+        the legacy character-count score is used.
+
         Args:
             img_path: Path to the image.
             remove_blanks: Whether to clean the text output.
-            ocr_kwargs: Additional options like fx/fy/config.
+            fx: Horizontal image scale factor (2.0 by default; use 1.0 for
+                images that are already scaled).
+            fy: Vertical image scale factor (2.0 by default; use 1.0 for
+                images that are already scaled).
+            ocr_kwargs: Additional OCR options such as config.
 
         Returns:
             OCR data dict with keys like 'text', 'left', 'top', etc.
@@ -498,8 +560,14 @@ class OCR:
             logger.error(f"Failed to load image: {img_path}")
             return {}
 
+        if fx <= 0 or fy <= 0:
+            raise ValueError("Image scale factors fx and fy must be greater than zero.")
+
+        if fx != 1.0 or fy != 1.0:
+            img = cv2.resize(img, (0, 0), fx=fx, fy=fy)
+
         best_data = {}
-        best_score = 0
+        best_score = 0.0
         best_profile = None
 
         for name, hsv in cls.HSV_PROFILES.items():
@@ -508,17 +576,21 @@ class OCR:
             hsv_lower = np.array(hsv["lower"], dtype=np.uint8)
             hsv_upper = np.array(hsv["upper"], dtype=np.uint8)
 
-            text, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+            _, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
 
             if remove_blanks:
                 data = cls.remove_blanks_from_data(data)
                 data = cls.clean_text_entries(data)
 
-            texts = [t for t in data.get("text", []) if t.strip()]
-            avg_len = sum(len(t) for t in texts) / len(texts) if texts else 0
-            score = len(texts) * avg_len
+            words, confidences = cls._profile_scoring_inputs(data)
+            score = cls._profile_quality_score(words, confidences)
 
-            logger.debug(f"Score for '{name}': {score:.2f} ({len(texts)} words @ {avg_len:.1f} avg len)")
+            confidence_summary = "confidence-weighted" if len(confidences) == len(words) else "legacy"
+            logger.debug(
+                f"Score for '{name}': {score:.2f} "
+                f"({len(words)} words, {sum(len(word) for word in words)} characters, "
+                f"{confidence_summary})"
+            )
 
             if score > best_score:
                 best_data = data
@@ -526,7 +598,7 @@ class OCR:
                 best_profile = name
 
         if best_data:
-            logger.info(f"Profile '{best_profile}' selected — score: {best_score:.2f}")
+            logger.info(f"Profile '{best_profile}' selected — quality score: {best_score:.2f}")
         else:
             logger.warning("No usable OCR data extracted from image")
 

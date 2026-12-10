@@ -1,6 +1,9 @@
 import os
 import sys
 
+import cv2
+import numpy as np
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from visioncut import OCR, get_logger
@@ -8,13 +11,111 @@ from visioncut import OCR, get_logger
 logger = get_logger(__name__)
 
 
-def test_detects_visioncut_text():
-    img_path = os.path.join(os.path.dirname(__file__), "images", "test_visioncut.png")
-    assert os.path.exists(img_path), f"Test image not found at {img_path}"
+def test_detects_visioncut_text(tmp_path):
+    """Exercise the real OCR pipeline with a deterministic generated image."""
+    image = np.full((300, 1200, 3), 255, dtype=np.uint8)
+    cv2.putText(
+        image,
+        "SAMPLE",
+        (100, 205),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        4.0,
+        (0, 0, 0),
+        9,
+        cv2.LINE_AA,
+    )
+    img_path = tmp_path / "visioncut_ocr_sample.png"
+    assert cv2.imwrite(str(img_path), image)
 
-    data = OCR.read_meaningful_text_from_path(img_path)
+    data = OCR.read_meaningful_text_from_path(str(img_path))
     full_text = " ".join(data.get("text", []))
     logger.info(f"OCR output: {full_text}")
-    search_text = 'sample'
 
-    assert search_text in full_text.lower(), f"OCR output did not contain {search_text}: {full_text}"
+    assert "sample" in full_text.lower(), f"OCR output did not contain sample: {full_text}"
+
+
+def test_read_meaningful_text_from_path_upscales_by_default(tmp_path, monkeypatch):
+    image = np.full((20, 30, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "small_image.png"
+    assert cv2.imwrite(str(img_path), image)
+
+    observed_shapes = []
+
+    def fake_mask_and_ocr(img, *args, **kwargs):
+        observed_shapes.append(img.shape[:2])
+        return "", {"text": ["sample"], "conf": [90]}, ""
+
+    monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
+
+    OCR.read_meaningful_text_from_path(str(img_path), remove_blanks=False)
+
+    assert observed_shapes
+    assert set(observed_shapes) == {(40, 60)}
+
+
+def test_read_meaningful_text_from_path_allows_scaling_override(tmp_path, monkeypatch):
+    image = np.full((20, 30, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "small_image.png"
+    assert cv2.imwrite(str(img_path), image)
+
+    observed_shapes = []
+
+    def fake_mask_and_ocr(img, *args, **kwargs):
+        observed_shapes.append(img.shape[:2])
+        return "", {"text": ["sample"], "conf": [90]}, ""
+
+    monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
+
+    OCR.read_meaningful_text_from_path(
+        str(img_path),
+        remove_blanks=False,
+        fx=1.0,
+        fy=1.0,
+    )
+
+    assert observed_shapes
+    assert set(observed_shapes) == {(20, 30)}
+
+
+def test_profile_quality_score_weights_character_coverage_by_confidence():
+    high_quality_words = ["Champions", "Missions", "Quests"]
+    low_quality_words = ["SS", "RRS", "ETA", "Eafe"]
+
+    high_quality_score = OCR._profile_quality_score(
+        high_quality_words,
+        [90, 85, 95],
+    )
+    low_quality_score = OCR._profile_quality_score(
+        low_quality_words,
+        [25, 30, 20, 35],
+    )
+
+    assert high_quality_score > low_quality_score
+
+
+def test_profile_quality_score_preserves_legacy_behavior_without_confidence():
+    words = ["Champions", "Missions", "Quests"]
+
+    assert OCR._profile_quality_score(words, []) == sum(map(len, words))
+
+
+def test_profile_quality_score_falls_back_for_incomplete_confidence_data():
+    words = ["Champions", "Missions"]
+
+    assert OCR._profile_quality_score(words, [90]) == sum(map(len, words))
+
+
+def test_profile_quality_score_handles_empty_text():
+    assert OCR._profile_quality_score([], []) == 0.0
+
+
+def test_profile_scoring_inputs_keep_confidence_aligned_after_cleaning():
+    data = {
+        "text": ["Champions", "", "Missions"],
+        "conf": [90, 5, 80],
+    }
+
+    words, confidences = OCR._profile_scoring_inputs(data)
+
+    assert words == ["Champions", "Missions"]
+    assert confidences == [90, 80]
