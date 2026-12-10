@@ -7,7 +7,7 @@
 ## Features
 
 - 📷 Screen capture & region slicing (`BoxCutter`)
-- 🧾 OCR via Tesseract with HSV filtering for accuracy
+- 🧾 OCR via Tesseract with HSV filtering and confidence-aware profile scoring
 - 🧠 Intelligent search for text and values in screen regions
 - 🔍 Directional matching & value association
 - ⚡ Fast multi-profile filtering with meaningful text scoring
