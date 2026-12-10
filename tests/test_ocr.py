@@ -64,3 +64,14 @@ def test_profile_quality_score_falls_back_for_incomplete_confidence_data():
 
 def test_profile_quality_score_handles_empty_text():
     assert OCR._profile_quality_score([], []) == 0.0
+def test_profile_scoring_inputs_keep_confidence_aligned_after_cleaning():
+    data = {
+        "text": ["Champions", "!!!", "Missions"],
+        "conf": [90, 5, 80],
+    }
+
+    words, confidences = OCR._profile_scoring_inputs(data)
+
+    assert words == ["Champions", "!!!", "Missions"]
+    assert confidences == [90, 5, 80]
+
