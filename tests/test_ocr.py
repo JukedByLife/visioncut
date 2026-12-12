@@ -130,7 +130,7 @@ def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
     assert cv2.imwrite(str(img_path), image)
 
     profile_outputs = iter([
-        {"text": ["CHASE"], "conf": [90]},
+        {"text": ["CHASE"], "conf": [50]},
         {"text": ["CIRVASIE"], "conf": [20]},
         {"text": [], "conf": []},
         {"text": ["SALE"], "conf": [80]},
@@ -151,7 +151,7 @@ def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
     )
 
     assert [entry[0] for entry in observed] == list(OCR.HSV_PROFILES)
-    assert observed[0][1:4] == (["CHASE"], [90], 4.5)
+    assert observed[0][1:4] == (["CHASE"], [50], 2.5)
     assert observed[1][1:4] == (["CIRVASIE"], [20], 1.6)
     assert observed[4][4] is True
     assert sum(entry[4] for entry in observed) == 1
