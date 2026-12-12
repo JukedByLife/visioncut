@@ -119,3 +119,39 @@ def test_profile_scoring_inputs_keep_confidence_aligned_after_cleaning():
 
     assert words == ["Champions", "Missions"]
     assert confidences == [90, 80]
+
+
+
+def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
+    tmp_path, monkeypatch
+):
+    image = np.full((10, 10, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "profile_diagnostics.png"
+    assert cv2.imwrite(str(img_path), image)
+
+    profile_outputs = iter([
+        {"text": ["CHASE"], "conf": [90]},
+        {"text": ["CIRVASIE"], "conf": [20]},
+        {"text": [], "conf": []},
+        {"text": ["SALE"], "conf": [80]},
+        {"text": ["USD"], "conf": [95]},
+        {"text": ["OFFER"], "conf": [75]},
+    ])
+    monkeypatch.setattr(
+        OCR,
+        "mask_and_ocr",
+        staticmethod(lambda *_args, **_kwargs: ("", next(profile_outputs), "")),
+    )
+    observed = []
+
+    OCR.read_meaningful_text_from_path(
+        str(img_path),
+        remove_blanks=False,
+        profile_observer=lambda *details: observed.append(details),
+    )
+
+    assert [entry[0] for entry in observed] == list(OCR.HSV_PROFILES)
+    assert observed[0][1:4] == (["CHASE"], [90], 4.5)
+    assert observed[1][1:4] == (["CIRVASIE"], [20], 1.6)
+    assert observed[4][4] is True
+    assert sum(entry[4] for entry in observed) == 1
