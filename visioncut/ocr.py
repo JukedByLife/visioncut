@@ -547,6 +547,8 @@ class OCR:
                 images that are already scaled).
             fy: Vertical image scale factor (2.0 by default; use 1.0 for
                 images that are already scaled).
+            profile_observer: Optional callback receiving each profile's name,
+                recognized words, confidences, score, and whether it was selected.
             ocr_kwargs: Additional OCR options such as config.
 
         Returns:
