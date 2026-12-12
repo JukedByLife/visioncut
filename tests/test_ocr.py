@@ -133,9 +133,9 @@ def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
         {"text": ["CHASE"], "conf": [50]},
         {"text": ["CIRVASIE"], "conf": [20]},
         {"text": [], "conf": []},
-        {"text": ["SALE"], "conf": [80]},
+        {"text": ["SALE"], "conf": [50]},
         {"text": ["USD"], "conf": [95]},
-        {"text": ["OFFER"], "conf": [75]},
+        {"text": ["OFFER"], "conf": [30]},
     ])
     monkeypatch.setattr(
         OCR,
