@@ -2,7 +2,7 @@ import logging
 import os
 import re
 import sys
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -530,6 +530,7 @@ class OCR:
         remove_blanks: bool = True,
         fx: float = 2.0,
         fy: float = 2.0,
+        profile_observer: Optional[Callable[[str, List[str], List[Any], float, bool], None]] = None,
         **ocr_kwargs,
     ) -> Dict[str, list]:
         """
@@ -569,6 +570,7 @@ class OCR:
         best_data = {}
         best_score = 0.0
         best_profile = None
+        profile_results = []
 
         for name, hsv in cls.HSV_PROFILES.items():
             logger.debug(f"Trying profile '{name}' for image path OCR")
@@ -591,6 +593,7 @@ class OCR:
                 f"({len(words)} words, {sum(len(word) for word in words)} characters, "
                 f"{confidence_summary})"
             )
+            profile_results.append((name, words, confidences, score))
 
             if score > best_score:
                 best_data = data
@@ -601,5 +604,16 @@ class OCR:
             logger.info(f"Profile '{best_profile}' selected — quality score: {best_score:.2f}")
         else:
             logger.warning("No usable OCR data extracted from image")
+
+        if profile_observer is not None:
+            for name, words, confidences, score in profile_results:
+                try:
+                    profile_observer(
+                        name, words, confidences, score, name == best_profile
+                    )
+                except Exception:
+                    logger.exception(
+                        "OCR profile observer failed for profile '%s'", name
+                    )
 
         return best_data
