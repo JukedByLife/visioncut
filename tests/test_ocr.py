@@ -77,6 +77,34 @@ def test_read_meaningful_text_from_path_allows_scaling_override(tmp_path, monkey
     assert set(observed_shapes) == {(20, 30)}
 
 
+
+def test_read_meaningful_text_from_path_returns_original_image_coordinates(
+    tmp_path, monkeypatch
+):
+    image = np.full((100, 200, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "scaled_coordinates.png"
+    assert cv2.imwrite(str(img_path), image)
+
+    def fake_mask_and_ocr(*_args, **_kwargs):
+        return "", {
+            "text": ["CHASE"],
+            "conf": [90],
+            "left": [120],
+            "top": [80],
+            "width": [60],
+            "height": [24],
+        }, ""
+
+    monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
+
+    data = OCR.read_meaningful_text_from_path(str(img_path), remove_blanks=False)
+
+    assert data["left"] == [60]
+    assert data["top"] == [40]
+    assert data["width"] == [30]
+    assert data["height"] == [12]
+
+
 def test_profile_quality_score_weights_character_coverage_by_confidence():
     high_quality_words = ["Champions", "Missions", "Quests"]
     low_quality_words = ["SS", "RRS", "ETA", "Eafe"]
