@@ -604,6 +604,15 @@ class OCR:
 
         if best_data:
             logger.info(f"Profile '{best_profile}' selected — quality score: {best_score:.2f}")
+            # Tesseract reports boxes in the resized image's coordinate space.
+            # Convert them back to the original input image so callers can use
+            # the geometry with captures and regions based on the source image.
+            for field, scale in (("left", fx), ("width", fx), ("top", fy), ("height", fy)):
+                values = best_data.get(field)
+                if values is not None:
+                    best_data[field] = [
+                        int(round(float(value) / scale)) for value in values
+                    ]
         else:
             logger.warning("No usable OCR data extracted from image")
 
