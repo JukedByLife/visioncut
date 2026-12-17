@@ -7,7 +7,7 @@ and the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
 ---
 
-## [0.2.0] - 2026-12-10
+## [Unreleased]\n\n### Added\n- Added an opt-in file OCR API that returns results from every HSV profile with original-image coordinates.\n- Added tests for candidate profile retention and coordinate normalization.\n\n## [0.2.0] - 2026-12-10
 
 ### Changed
 - Improved static-image OCR profile selection by weighting recognized character coverage with Tesseract word confidence.
