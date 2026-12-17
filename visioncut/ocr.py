@@ -471,6 +471,71 @@ class OCR:
 
         return results
 
+    @classmethod
+    def read_all_text_profiles_from_path(
+        cls,
+        img_path: str,
+        remove_blanks: bool = True,
+        fx: float = 2.0,
+        fy: float = 2.0,
+        profile_observer: Optional[Callable[[str, List[str], List[Any], float, bool], None]] = None,
+        **ocr_kwargs,
+    ) -> Dict[str, Dict[str, list]]:
+        """Return OCR data for every HSV profile instead of selecting one winner.
+
+        Each profile's word geometry is converted back to the original image
+        coordinate space, matching read_meaningful_text_from_path().
+        This opt-in API leaves the existing single-best-profile API unchanged.
+        """
+        if not os.path.exists(img_path):
+            logger.error(f"Image not found: {img_path}")
+            return {}
+        img = cv2.imread(img_path)
+        if img is None:
+            logger.error(f"Failed to load image: {img_path}")
+            return {}
+        if fx <= 0 or fy <= 0:
+            raise ValueError("Image scale factors fx and fy must be greater than zero.")
+        if fx != 1.0 or fy != 1.0:
+            img = cv2.resize(img, (0, 0), fx=fx, fy=fy)
+
+        results: Dict[str, Dict[str, list]] = {}
+        diagnostics = []
+        best_profile = None
+        best_score = 0.0
+        for name, hsv in cls.HSV_PROFILES.items():
+            hsv_lower = np.array(hsv["lower"], dtype=np.uint8)
+            hsv_upper = np.array(hsv["upper"], dtype=np.uint8)
+            _, data, _ = cls.mask_and_ocr(
+                img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs
+            )
+            if remove_blanks:
+                data = cls.remove_blanks_from_data(data)
+                data = cls.clean_text_entries(data)
+            words, confidences = cls._profile_scoring_inputs(data)
+            score = cls._profile_quality_score(words, confidences)
+            diagnostics.append((name, words, confidences, score))
+            results[name] = data
+            if score > best_score:
+                best_score = score
+                best_profile = name
+
+        for data in results.values():
+            for field, scale in (("left", fx), ("width", fx), ("top", fy), ("height", fy)):
+                values = data.get(field)
+                if values is not None:
+                    data[field] = [
+                        int(round(float(value) / scale)) for value in values
+                    ]
+
+        if profile_observer is not None:
+            for name, words, confidences, score in diagnostics:
+                try:
+                    profile_observer(name, words, confidences, score, name == best_profile)
+                except Exception:
+                    logger.exception("OCR profile observer failed for '%s'", name)
+        return results
+
     @staticmethod
     def _profile_scoring_inputs(
         data: Dict[str, List[Any]]
