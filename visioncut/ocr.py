@@ -56,26 +56,38 @@ class OCR:
         config: Optional[str] = None,
         psm: int = 8,
         tune: bool = False,
-        return_data: bool = False
-    ) -> Union[str, Tuple[str, Dict[str, List[str]], str]]:
+        return_data: bool = False,
+        return_only: Optional[str] = None,
+    ) -> Union[str, Dict[str, List[str]], Tuple[str, Dict[str, List[str]], str]]:
+        """Apply an HSV mask and run only the requested Tesseract operation.
+
+        Legacy defaults are unchanged: text is returned when ``return_data``
+        is false, and all three outputs are returned when it is true.
+        ``return_only`` may select ``text``, ``data``, ``raw``, or ``all``.
+        """
+        if return_only not in (None, "text", "data", "raw", "all"):
+            raise ValueError("return_only must be 'text', 'data', 'raw', 'all', or None.")
+
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, hsv_lower, hsv_upper)
-
         if tune:
             kernel = np.ones((2, 2), np.uint8)
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-
         if config is None:
             config = f"--oem 3 --psm {psm} -c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.,!?;:'\"()[]{{}}<>@#$%^&*-_=+~/\\\\"
 
+        selected = return_only or ("all" if return_data else "text")
+        if selected == "text":
+            return pytesseract.image_to_string(mask, config=config)
+        if selected == "data":
+            return pytesseract.image_to_data(mask, output_type=pytesseract.Output.DICT)
+        if selected == "raw":
+            return pytesseract.image_to_data(mask)
+
         text = pytesseract.image_to_string(mask, config=config)
-
-        if return_data:
-            data = pytesseract.image_to_data(mask, output_type=pytesseract.Output.DICT)
-            raw = pytesseract.image_to_data(mask)
-            return text, data, raw
-
-        return text
+        data = pytesseract.image_to_data(mask, output_type=pytesseract.Output.DICT)
+        raw = pytesseract.image_to_data(mask)
+        return text, data, raw
 
     @staticmethod
     def recalc_region(
@@ -152,11 +164,11 @@ class OCR:
             hsv_lower = np.array(hsv['lower'], np.uint8)
             hsv_upper = np.array(hsv['upper'], np.uint8)
 
-            _, data, _ = cls.mask_and_ocr(
+            data = cls.mask_and_ocr(
                 img,
                 hsv_lower=hsv_lower,
                 hsv_upper=hsv_upper,
-                return_data=True,
+                return_only="data",
                 **ocr_kwargs
             )
 
@@ -195,7 +207,7 @@ class OCR:
             logger.debug(f"Profile: {name}")
             hsv_lower = np.array(hsv['lower'], np.uint8)
             hsv_upper = np.array(hsv['upper'], np.uint8)
-            raw_text, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+            data = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_only="data", **ocr_kwargs)
             if remove_blanks:
                 data = cls.remove_blanks_from_data(data)
             data = cls.clean_text_entries(data)
@@ -231,7 +243,7 @@ class OCR:
             hsv_lower = np.array(hsv['lower'], np.uint8)
             hsv_upper = np.array(hsv['upper'], np.uint8)
 
-            _, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+            data = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_only="data", **ocr_kwargs)
 
             if remove_blanks:
                 data = cls.remove_blanks_from_data(data)
@@ -506,8 +518,8 @@ class OCR:
         for name, hsv in cls.HSV_PROFILES.items():
             hsv_lower = np.array(hsv["lower"], dtype=np.uint8)
             hsv_upper = np.array(hsv["upper"], dtype=np.uint8)
-            _, data, _ = cls.mask_and_ocr(
-                img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs
+            data = cls.mask_and_ocr(
+                img, hsv_lower, hsv_upper, return_only="data", **ocr_kwargs
             )
             if remove_blanks:
                 data = cls.remove_blanks_from_data(data)
@@ -645,7 +657,7 @@ class OCR:
             hsv_lower = np.array(hsv["lower"], dtype=np.uint8)
             hsv_upper = np.array(hsv["upper"], dtype=np.uint8)
 
-            _, data, _ = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_data=True, **ocr_kwargs)
+            data = cls.mask_and_ocr(img, hsv_lower, hsv_upper, return_only="data", **ocr_kwargs)
 
             if remove_blanks:
                 data = cls.remove_blanks_from_data(data)
