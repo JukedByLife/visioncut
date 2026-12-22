@@ -168,7 +168,7 @@ def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
     monkeypatch.setattr(
         OCR,
         "mask_and_ocr",
-        staticmethod(lambda *_args, **_kwargs: ("", next(profile_outputs), "")),
+        staticmethod(lambda *_args, **_kwargs: next(profile_outputs)),
     )
     observed = []
 
@@ -206,7 +206,7 @@ def test_read_all_text_profiles_returns_each_profile_with_original_coordinates(
     ])
     monkeypatch.setattr(
         OCR, "mask_and_ocr",
-        staticmethod(lambda *_args, **_kwargs: ("", next(outputs), "")),
+        staticmethod(lambda *_args, **_kwargs: next(outputs)),
     )
 
     observed = []
