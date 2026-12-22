@@ -43,7 +43,7 @@ def test_read_meaningful_text_from_path_upscales_by_default(tmp_path, monkeypatc
 
     def fake_mask_and_ocr(img, *args, **kwargs):
         observed_shapes.append(img.shape[:2])
-        return "", {"text": ["sample"], "conf": [90]}, ""
+        return {"text": ["sample"], "conf": [90]}
 
     monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
 
@@ -62,7 +62,7 @@ def test_read_meaningful_text_from_path_allows_scaling_override(tmp_path, monkey
 
     def fake_mask_and_ocr(img, *args, **kwargs):
         observed_shapes.append(img.shape[:2])
-        return "", {"text": ["sample"], "conf": [90]}, ""
+        return {"text": ["sample"], "conf": [90]}
 
     monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
 
@@ -86,14 +86,14 @@ def test_read_meaningful_text_from_path_returns_original_image_coordinates(
     assert cv2.imwrite(str(img_path), image)
 
     def fake_mask_and_ocr(*_args, **_kwargs):
-        return "", {
+        return {
             "text": ["CHASE"],
             "conf": [90],
             "left": [120],
             "top": [80],
             "width": [60],
             "height": [24],
-        }, ""
+        }
 
     monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
 
