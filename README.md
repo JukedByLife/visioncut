@@ -50,6 +50,24 @@ else:
 
 ---
 
+## Selective OCR output
+
+`OCR.mask_and_ocr()` keeps its legacy defaults. Use `return_only` when a
+caller needs just one Tesseract result:
+
+```python
+text = OCR.mask_and_ocr(image, lower, upper)  # legacy text-only default
+data = OCR.mask_and_ocr(image, lower, upper, return_only="data")
+raw = OCR.mask_and_ocr(image, lower, upper, return_only="raw")
+all_results = OCR.mask_and_ocr(image, lower, upper, return_data=True)
+```
+
+Supported `return_only` values are `"text"`, `"data"`, `"raw"`, and
+`"all"`. The default remains text-only unless `return_data=True`, which
+continues to return the legacy three-item tuple.
+
+---
+
 ## Folder Structure
 
 ```

@@ -43,7 +43,7 @@ def test_read_meaningful_text_from_path_upscales_by_default(tmp_path, monkeypatc
 
     def fake_mask_and_ocr(img, *args, **kwargs):
         observed_shapes.append(img.shape[:2])
-        return "", {"text": ["sample"], "conf": [90]}, ""
+        return {"text": ["sample"], "conf": [90]}
 
     monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
 
@@ -62,7 +62,7 @@ def test_read_meaningful_text_from_path_allows_scaling_override(tmp_path, monkey
 
     def fake_mask_and_ocr(img, *args, **kwargs):
         observed_shapes.append(img.shape[:2])
-        return "", {"text": ["sample"], "conf": [90]}, ""
+        return {"text": ["sample"], "conf": [90]}
 
     monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
 
@@ -86,14 +86,14 @@ def test_read_meaningful_text_from_path_returns_original_image_coordinates(
     assert cv2.imwrite(str(img_path), image)
 
     def fake_mask_and_ocr(*_args, **_kwargs):
-        return "", {
+        return {
             "text": ["CHASE"],
             "conf": [90],
             "left": [120],
             "top": [80],
             "width": [60],
             "height": [24],
-        }, ""
+        }
 
     monkeypatch.setattr(OCR, "mask_and_ocr", staticmethod(fake_mask_and_ocr))
 
@@ -168,7 +168,7 @@ def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
     monkeypatch.setattr(
         OCR,
         "mask_and_ocr",
-        staticmethod(lambda *_args, **_kwargs: ("", next(profile_outputs), "")),
+        staticmethod(lambda *_args, **_kwargs: next(profile_outputs)),
     )
     observed = []
 
@@ -183,3 +183,94 @@ def test_read_meaningful_text_from_path_reports_each_profile_to_observer(
     assert observed[1][1:4] == (["CIRVASIE"], [20], 1.6)
     assert observed[4][4] is True
     assert sum(entry[4] for entry in observed) == 1
+
+
+def test_read_all_text_profiles_returns_each_profile_with_original_coordinates(
+    tmp_path, monkeypatch
+):
+    image = np.full((100, 200, 3), 255, dtype=np.uint8)
+    img_path = tmp_path / "all_profiles.png"
+    assert cv2.imwrite(str(img_path), image)
+    outputs = iter([
+        {"text": ["Avena"], "conf": [61], "left": [200], "top": [100],
+         "width": [90], "height": [30]},
+        {"text": ["BATTLE"], "conf": [96], "left": [300], "top": [120],
+         "width": [100], "height": [30]},
+        {"text": [], "conf": [], "left": [], "top": [], "width": [], "height": []},
+        {"text": ["Game"], "conf": [95], "left": [10], "top": [20],
+         "width": [50], "height": [20]},
+        {"text": ["Guardian"], "conf": [96], "left": [400], "top": [200],
+         "width": [120], "height": [40]},
+        {"text": ["Arena"], "conf": [90], "left": [500], "top": [250],
+         "width": [100], "height": [30]},
+    ])
+    monkeypatch.setattr(
+        OCR, "mask_and_ocr",
+        staticmethod(lambda *_args, **_kwargs: next(outputs)),
+    )
+
+    observed = []
+    results = OCR.read_all_text_profiles_from_path(
+        str(img_path),
+        profile_observer=lambda *details: observed.append(details),
+    )
+
+    assert list(results) == list(OCR.HSV_PROFILES)
+    assert results["Normal"]["text"] == ["Avena"]
+    assert results["Normal"]["left"] == [100]
+    assert results["Normal"]["top"] == [50]
+    assert results["white"]["text"] == ["Guardian"]
+    assert results["white"]["left"] == [200]
+    assert len(observed) == len(OCR.HSV_PROFILES)
+
+
+
+def test_mask_and_ocr_selective_data_skips_text_and_raw(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_string",
+        lambda *_args, **_kwargs: calls.append("text"),
+    )
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_data",
+        lambda *_args, **kwargs: calls.append(
+            "dict" if kwargs.get("output_type") is not None else "raw"
+        ) or {"text": ["sample"]},
+    )
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    result = OCR.mask_and_ocr(
+        image, np.array([0, 0, 0]), np.array([180, 255, 255]),
+        return_only="data",
+    )
+    assert result == {"text": ["sample"]}
+    assert calls == ["dict"]
+
+
+def test_mask_and_ocr_legacy_return_data_still_returns_all_outputs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_string",
+        lambda *_args, **_kwargs: calls.append("text") or "sample",
+    )
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_data",
+        lambda *_args, **kwargs: calls.append(
+            "dict" if kwargs.get("output_type") is not None else "raw"
+        ) or ({"text": ["sample"]} if kwargs.get("output_type") is not None else "raw-data"),
+    )
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    result = OCR.mask_and_ocr(
+        image, np.array([0, 0, 0]), np.array([180, 255, 255]),
+        return_data=True,
+    )
+    assert result == ("sample", {"text": ["sample"]}, "raw-data")
+    assert calls == ["text", "dict", "raw"]
+
+
+def test_mask_and_ocr_rejects_unknown_selective_output():
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    with pytest.raises(ValueError, match="return_only"):
+        OCR.mask_and_ocr(
+            image, np.array([0, 0, 0]), np.array([180, 255, 255]),
+            return_only="unknown",
+        )
