@@ -222,3 +222,55 @@ def test_read_all_text_profiles_returns_each_profile_with_original_coordinates(
     assert results["white"]["text"] == ["Guardian"]
     assert results["white"]["left"] == [200]
     assert len(observed) == len(OCR.HSV_PROFILES)
+
+
+
+def test_mask_and_ocr_selective_data_skips_text_and_raw(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_string",
+        lambda *_args, **_kwargs: calls.append("text"),
+    )
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_data",
+        lambda *_args, **kwargs: calls.append(
+            "dict" if kwargs.get("output_type") is not None else "raw"
+        ) or {"text": ["sample"]},
+    )
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    result = OCR.mask_and_ocr(
+        image, np.array([0, 0, 0]), np.array([180, 255, 255]),
+        return_only="data",
+    )
+    assert result == {"text": ["sample"]}
+    assert calls == ["dict"]
+
+
+def test_mask_and_ocr_legacy_return_data_still_returns_all_outputs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_string",
+        lambda *_args, **_kwargs: calls.append("text") or "sample",
+    )
+    monkeypatch.setattr(
+        "visioncut.ocr.pytesseract.image_to_data",
+        lambda *_args, **kwargs: calls.append(
+            "dict" if kwargs.get("output_type") is not None else "raw"
+        ) or ({"text": ["sample"]} if kwargs.get("output_type") is not None else "raw-data"),
+    )
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    result = OCR.mask_and_ocr(
+        image, np.array([0, 0, 0]), np.array([180, 255, 255]),
+        return_data=True,
+    )
+    assert result == ("sample", {"text": ["sample"]}, "raw-data")
+    assert calls == ["text", "dict", "raw"]
+
+
+def test_mask_and_ocr_rejects_unknown_selective_output():
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    with pytest.raises(ValueError, match="return_only"):
+        OCR.mask_and_ocr(
+            image, np.array([0, 0, 0]), np.array([180, 255, 255]),
+            return_only="unknown",
+        )
